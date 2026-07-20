@@ -1,0 +1,14 @@
+# Dataset
+DATASET/
+
+# Outputs
+outputs/
+eval_outputs/
+saved_models/
+
+# Python
+__pycache__/
+*.pyc
+
+# Jupyter
+.ipynb_checkpoints/
