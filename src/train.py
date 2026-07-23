@@ -6,11 +6,10 @@ import numpy as np
 from torch.utils.data import DataLoader, WeightedRandomSampler
 from dataset import MyDataset, collate_fn
 from model import get_model
-
 IMAGE_DIR   = "DATASET/final_dataset/Images"
 ANNOT_DIR   = "DATASET/final_dataset/ANNOTATIONS"
 NUM_CLASSES = 5
-BATCH_SIZE  = 2    # safe for Kaggle GPU memory
+BATCH_SIZE  = 2 
 LR          = 0.005
 NUM_EPOCHS  = 30
 SAVE_DIR    = "saved_models"
@@ -37,14 +36,8 @@ train_eval_dataset = MyDataset(
     Image=IMAGE_DIR, Annotation=ANNOT_DIR,
     indices=train_indices, augment=False
 )
-
-# ── Class-balanced sampling ──────────────────────────────────────────
-# Raw dataset-wide box counts (from your stats) used to build inverse-
-# frequency weights. Telugu is the rarest class, so it gets the highest
-# per-box weight and images containing it get oversampled.
 CLASS_BOX_COUNTS = {1: 4252, 2: 1177, 3: 2933, 4: 2685}
 CLASS_WEIGHTS    = {c: 1.0 / n for c, n in CLASS_BOX_COUNTS.items()}
-
 print("Building sampler weights (class-balanced, favors Telugu)...")
 sample_weights = []
 min_weight = min(CLASS_WEIGHTS.values())
@@ -53,9 +46,6 @@ for idx in train_indices:
     if len(labels) == 0:
         sample_weights.append(min_weight)
         continue
-    # Use the max weight among boxes in this image so images containing
-    # a rare class (e.g. Telugu) get pulled up regardless of what else
-    # is in them.
     w = max(CLASS_WEIGHTS[int(l)] for l in labels.tolist())
     sample_weights.append(w)
 
@@ -99,9 +89,6 @@ if os.path.exists(checkpoint_file):
     print(f"Resumed from epoch {start_epoch}")
 else:
     print("Training from scratch")
-
-
-# ── IoU helper ───────────────────────────────────────────────────────
 def box_iou_np(boxes1, boxes2):
     if len(boxes1) == 0 or len(boxes2) == 0:
         return np.zeros((len(boxes1), len(boxes2)))
@@ -118,8 +105,6 @@ def xyxy_to_xywh(box):
     x1, y1, x2, y2 = box
     return np.array([x1, y1, x2-x1, y2-y1])
 
-
-# ── Evaluation ───────────────────────────────────────────────────────
 @torch.no_grad()
 def evaluate(model, loader, device, name="Eval", score_thresh=0.3):
     model.eval()
@@ -189,12 +174,10 @@ def evaluate(model, loader, device, name="Eval", score_thresh=0.3):
             for gi, m in enumerate(gt_matched):
                 if not m and gt_labels[gi] in per_class_fn:
                     per_class_fn[gt_labels[gi]] += 1
-
     precision    = tp/(tp+fp) if (tp+fp) > 0 else 0.0
     recall       = tp/(tp+fn) if (tp+fn) > 0 else 0.0
     f1           = 2*precision*recall/(precision+recall) if (precision+recall) > 0 else 0.0
     cls_accuracy = sum(1 for t,p in zip(y_true_cls,y_pred_cls) if t==p)/len(y_true_cls) if y_true_cls else 0.0
-
     mse_x = float(np.mean(sq_x)) if sq_x else 0.0
     mse_y = float(np.mean(sq_y)) if sq_y else 0.0
     mse_w = float(np.mean(sq_w)) if sq_w else 0.0
@@ -205,7 +188,6 @@ def evaluate(model, loader, device, name="Eval", score_thresh=0.3):
     mae_h = float(np.mean(ab_h)) if ab_h else 0.0
     overall_mse = float(np.mean([mse_x,mse_y,mse_w,mse_h]))
     overall_mae = float(np.mean([mae_x,mae_y,mae_w,mae_h]))
-
     print(f"\n{'='*60}")
     print(f"{name} Results")
     print(f"{'='*60}")
@@ -224,16 +206,11 @@ def evaluate(model, loader, device, name="Eval", score_thresh=0.3):
     print(f"MSE x={mse_x:.2f} y={mse_y:.2f} w={mse_w:.2f} h={mse_h:.2f} | Overall={overall_mse:.2f}")
     print(f"MAE x={mae_x:.2f} y={mae_y:.2f} w={mae_w:.2f} h={mae_h:.2f} | Overall={overall_mae:.2f}")
     print(f"{'='*60}\n")
-
     model.train()
     return {"precision": precision, "recall": recall, "f1": f1,
             "cls_accuracy": cls_accuracy, "mse": overall_mse, "mae": overall_mae}
-
-
-# ── Training loop ────────────────────────────────────────────────────
 print("\nTraining Started...\n")
 start_time = time.time()
-
 for epoch in range(start_epoch, NUM_EPOCHS):
     model.train()
     epoch_loss   = 0
@@ -246,28 +223,22 @@ for epoch in range(start_epoch, NUM_EPOCHS):
     for batch_idx, (images, targets) in enumerate(train_loader):
         images  = [img.to(device) for img in images]
         targets = [{k: v.to(device) for k, v in t.items()} for t in targets]
-
-        # Skip empty batches
         if all(len(t["boxes"]) == 0 for t in targets):
             continue
 
         try:
             loss_dict = model(images, targets)
             loss      = sum(loss_dict.values())
-
             optimizer.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 5)
             optimizer.step()
-
             epoch_loss += loss.item()
             for k, v in loss_dict.items():
                 epoch_losses[k] = epoch_losses.get(k, 0) + v.item()
-
             if (batch_idx+1) % 20 == 0 or (batch_idx+1) == len(train_loader):
                 comp = " | ".join(f"{k}: {v.item():.4f}" for k,v in loss_dict.items())
                 print(f"Batch {batch_idx+1}/{len(train_loader)} | Total: {loss.item():.4f} | {comp}")
-
         except RuntimeError as e:
             if "out of memory" in str(e):
                 print(f"OOM at batch {batch_idx+1}, skipping...")
@@ -275,20 +246,15 @@ for epoch in range(start_epoch, NUM_EPOCHS):
                 continue
             else:
                 raise e
-
     scheduler.step()
-
     avg_loss   = epoch_loss / max(len(train_loader), 1)
     epoch_time = time.time() - epoch_start
     lr_now     = optimizer.param_groups[0]["lr"]
-
     print(f"\nAvg Loss : {avg_loss:.4f}")
     for k, v in epoch_losses.items():
         print(f"  {k:20s}: {v/len(train_loader):.4f}")
     print(f"LR       : {lr_now:.7f}")
     print(f"Time     : {epoch_time:.1f}s")
-
-    # Save checkpoint
     ckpt = {
         "epoch"    : epoch + 1,
         "model"    : model.state_dict(),
@@ -297,35 +263,25 @@ for epoch in range(start_epoch, NUM_EPOCHS):
         "best_loss": best_loss,
     }
     torch.save(ckpt, checkpoint_file)
-
     if avg_loss < best_loss:
         best_loss = avg_loss
         torch.save(model.state_dict(), os.path.join(SAVE_DIR, "best_model.pth"))
         print("Best model updated!")
-
     torch.save(model.state_dict(), os.path.join(SAVE_DIR, f"epoch_{epoch+1}.pth"))
-
-    # Evaluate every 5 epochs
     if (epoch + 1) % 5 == 0:
         print(f"\nEvaluating TRAIN set at epoch {epoch+1}...")
         evaluate(model, train_eval_loader, device,
                  name=f"Train Eval Epoch {epoch+1}")
-
-# ── Final ────────────────────────────────────────────────────────────
 torch.save(model.state_dict(), os.path.join(SAVE_DIR, "faster_rcnn_final.pth"))
 print("\nTraining Complete!")
 print(f"Best Loss : {best_loss:.4f}")
 print(f"Total Time: {(time.time()-start_time)/60:.2f} min")
-
 print("\nFinal TRAIN evaluation...")
 evaluate(model, train_eval_loader, device, name="Final TRAIN Evaluation")
-
-# ── Copy for download ─────────────────────────────────────────────────
 import shutil
 shutil.copy(os.path.join(SAVE_DIR, "best_model.pth"),        "/kaggle/working/best_model.pth")
 shutil.copy(os.path.join(SAVE_DIR, "test_indices.pt"),       "/kaggle/working/test_indices.pt")
 shutil.copy(os.path.join(SAVE_DIR, "faster_rcnn_final.pth"), "/kaggle/working/faster_rcnn_final.pth")
-
 print("=" * 50)
 print("FILES READY - DOWNLOAD NOW FROM OUTPUT PANEL!")
 print("1. best_model.pth")
