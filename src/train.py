@@ -116,11 +116,9 @@ def evaluate(model, loader, device, name="Eval", score_thresh=0.3):
     per_class_tp = {c: 0 for c in CLASS_NAMES}
     per_class_fp = {c: 0 for c in CLASS_NAMES}
     per_class_fn = {c: 0 for c in CLASS_NAMES}
-
     for images, targets in loader:
         images  = [img.to(device) for img in images]
         outputs = model(images)
-
         for out, tgt in zip(outputs, targets):
             gt_boxes  = tgt["boxes"].cpu().numpy()
             gt_labels = tgt["labels"].cpu().numpy()
@@ -216,16 +214,13 @@ for epoch in range(start_epoch, NUM_EPOCHS):
     epoch_loss   = 0
     epoch_losses = {}
     epoch_start  = time.time()
-
     print("=" * 60)
     print(f"Epoch {epoch+1}/{NUM_EPOCHS}")
-
     for batch_idx, (images, targets) in enumerate(train_loader):
         images  = [img.to(device) for img in images]
         targets = [{k: v.to(device) for k, v in t.items()} for t in targets]
         if all(len(t["boxes"]) == 0 for t in targets):
             continue
-
         try:
             loss_dict = model(images, targets)
             loss      = sum(loss_dict.values())
