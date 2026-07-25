@@ -7,13 +7,10 @@ from dataset import MyDataset, collate_fn
 from model import get_model
 from sklearn.metrics import classification_report, confusion_matrix, ConfusionMatrixDisplay
 import matplotlib.pyplot as plt
-
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
-
-# ---------------- CONFIG ----------------
 IOU_THRESHOLD      = 0.5
-SCORE_THRESHOLD    = 0.6          # used for the main fixed-point report
-SWEEP_THRESHOLDS    = [0.3, 0.4, 0.5, 0.6, 0.7]  # set to [] to skip the sweep
+SCORE_THRESHOLD    = 0.6          
+SWEEP_THRESHOLDS    = [0.3, 0.4, 0.5, 0.6, 0.7]  
 MAP_IOU_THRESHOLDS  = [0.5]
 MODEL_PATH         = "saved_models/best_model(new).pth"
 IMAGE_DIR          = "DATASET/final_dataset/Images"
@@ -33,15 +30,12 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print("Device:", device)
-
-# ---------------- MODEL ----------------
 model = get_model(num_classes=NUM_CLASSES)
 model.load_state_dict(torch.load(MODEL_PATH, map_location=device))
 model.to(device)
 model.eval()
-model.roi_heads.nms_thresh         = 0.2  # reduces overlapping boxes
-model.roi_heads.detections_per_img = 300  # allow more detections
-# ---------------- DATASET ----------------
+model.roi_heads.nms_thresh         = 0.2  
+model.roi_heads.detections_per_img = 300  
 full_dataset = MyDataset(Image=IMAGE_DIR, Annotation=ANNOT_DIR)
 
 if os.path.exists(TEST_INDICES_PATH):
@@ -56,7 +50,6 @@ else:
     test_indices = indices[split:]
     torch.save(test_indices, TEST_INDICES_PATH)
     print(f"Generated test split: {len(test_indices)} images")
-
 test_dataset = torch.utils.data.Subset(full_dataset, test_indices)
 test_loader  = DataLoader(
     test_dataset, batch_size=1,
@@ -65,8 +58,6 @@ test_loader  = DataLoader(
 
 print("Test images:", len(test_loader))
 
-
-# ---------------- IOU ----------------
 def compute_iou(box1, box2):
     x1 = max(box1[0], box2[0]); y1 = max(box1[1], box2[1])
     x2 = min(box1[2], box2[2]); y2 = min(box1[3], box2[3])
@@ -75,12 +66,8 @@ def compute_iou(box1, box2):
     area2 = (box2[2]-box2[0]) * (box2[3]-box2[1])
     union = area1 + area2 - inter
     return inter/union if union > 0 else 0
-
-
-# ---------------- INFERENCE (run once, reused for sweep + final report) ----------------
 all_preds = []
 all_gts   = []
-
 print("\nRunning inference...\n")
 with torch.inference_mode():
     for img_idx, (images, targets) in enumerate(test_loader):
@@ -123,23 +110,6 @@ with torch.inference_mode():
 print("Inference complete.\n")
 
 
-# =====================================================================
-# Core scoring routine — factored out so both the sweep and the final
-# fixed-point report reuse the exact same logic (no duplicated bugs).
-#
-# FIX: matching is now restricted to GT boxes of the SAME CLASS as the
-# prediction (mirrors compute_ap_for_class below). Previously this loop
-# picked the best-IoU GT box across ALL classes with no class check,
-# which let a high-score prediction from one class "steal" a GT slot
-# that visually/spatially overlapped a different class's GT box (very
-# common here since Latin/Telugu/Hindi text regions frequently sit
-# right next to or over each other on the same sign). That inflated
-# false negatives (and spurious false positives) specifically for
-# whichever class is most often crowded next to others — Latin, in
-# this dataset — even though the model's actual Latin detections were
-# fine. Restricting matching to same-class GT makes the loose/strict
-# TP counts and this report consistent with the mAP numbers below.
-# =====================================================================
 def score_at_threshold(score_thresh, iou_thresh, verbose=False):
     y_true = []; y_pred = []
     TP = FP = FN = 0
@@ -175,9 +145,7 @@ def score_at_threshold(score_thresh, iou_thresh, verbose=False):
             best_iou = 0.0
             best_gi = -1
 
-            # ----------------------------------------------------
-            # Find the BEST GT regardless of class
-            # ----------------------------------------------------
+           
             for gi, gb in enumerate(gt_boxes):
 
                 if gi in matched_gt:
@@ -189,9 +157,7 @@ def score_at_threshold(score_thresh, iou_thresh, verbose=False):
                     best_iou = iou
                     best_gi = gi
 
-            # ----------------------------------------------------
-            # Localization Success
-            # ----------------------------------------------------
+
             if best_iou >= iou_thresh and best_gi != -1:
 
                 TP += 1
@@ -206,9 +172,6 @@ def score_at_threshold(score_thresh, iou_thresh, verbose=False):
 
                 per_class_loose_tp[gt_label] += 1
 
-                # -----------------------------
-                # Classification Check
-                # -----------------------------
                 if pred_label == gt_label:
                     STRICT_TP += 1
                     per_class_strict_tp[gt_label] += 1
@@ -223,9 +186,7 @@ def score_at_threshold(score_thresh, iou_thresh, verbose=False):
                 box_err_w.append((pb_l[2]-pb_l[0])-(gb[2]-gb[0]))
                 box_err_h.append((pb_l[3]-pb_l[1])-(gb[3]-gb[1]))
 
-            # ----------------------------------------------------
-            # False Positive
-            # ----------------------------------------------------
+        
             else:
 
                 FP += 1
@@ -281,10 +242,6 @@ def score_at_threshold(score_thresh, iou_thresh, verbose=False):
     return result
 
 
-# =====================================================================
-# PART 0: Threshold sweep — find the best-performing score threshold
-# before committing to one for the detailed report below.
-# =====================================================================
 best_result = None
 if SWEEP_THRESHOLDS:
     print("\n" + "="*60)
@@ -307,7 +264,7 @@ if SWEEP_THRESHOLDS:
 print(f"\nEvaluating at fixed operating point "
       f"(score>={SCORE_THRESHOLD}, IoU>={IOU_THRESHOLD})...\n")
 
-# Reuse the swept result if we already computed it, else compute fresh
+
 final = best_result if (best_result is not None and best_result["score_thresh"] == SCORE_THRESHOLD) \
         else score_at_threshold(SCORE_THRESHOLD, IOU_THRESHOLD, verbose=False)
 
@@ -415,9 +372,6 @@ plt.close(fig)
 print(f"\nSaved {OUTPUT_DIR}/confusion_matrix.png")
 
 
-# =====================================================================
-# PART 2: mAP
-# =====================================================================
 def compute_ap_for_class(cls_id, iou_thresh):
     preds_cls = []
     npos      = 0
@@ -507,9 +461,6 @@ for iou_t in MAP_IOU_THRESHOLDS:
         print(f"Saved {fname}")
 
 
-# =====================================================================
-# PART 3: Box size & density analysis
-# =====================================================================
 print("\n" + "="*60)
 print("PER-CLASS BOX SIZE & DENSITY ANALYSIS (ground truth)")
 print("="*60)
@@ -575,11 +526,6 @@ plt.savefig(size_fig_path, dpi=150); plt.close(fig)
 print(f"\nSaved {size_fig_path}")
 
 
-# =====================================================================
-# PART 4: Anchor coverage check — pulled LIVE from the actual model
-# instead of a hardcoded guess, so it never drifts out of sync with
-# whatever anchor config model.py currently defines.
-# =====================================================================
 _anchor_model = get_model(num_classes=NUM_CLASSES)
 anchor_sizes_per_level = _anchor_model.rpn.anchor_generator.sizes
 ANCHOR_ASPECT_RATIOS   = [0.25, 0.5, 1.0, 2.0, 4.0]
