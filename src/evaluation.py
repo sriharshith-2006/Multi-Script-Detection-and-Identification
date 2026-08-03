@@ -25,7 +25,6 @@ CLASS_NAMES = {
     4: "Bangla"
 }
 NUM_CLASSES = 5
-
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
